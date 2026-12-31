@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MIDI Pads</title>
+<meta name="claude:search" content="A touch drum pad with eight pads and a beginner learning mode. Pick one of six beats, watch it, tap it step by step, then play along to a click and get a timing score. Light grey hardware look with dark rubber pads that light up in colour. Also known as finger drumming trainer, beat pad, drum machine, MIDI pad controller.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light;--body:#d2cdc3;--panel:#e4e0d8;--ink:#1f1d1b;--soft:#514c46;--rubber:#34312f;--go:#c8371e}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;height:100dvh;padding:14px;display:flex;flex-direction:column;gap:12px;background:var(--body);color:var(--ink);
+  font:16px/1.3 Bahnschrift,"DIN Alternate","Segoe UI",sans-serif;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+h1{font-size:26px;line-height:1.05;margin:0 8px 0 0}
+header,#stages{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+header>:nth-child(3){margin-left:auto}
+nav{display:flex}
+button,select{font:inherit;color:inherit;min-height:44px;padding:0 16px;border:1.5px solid var(--ink);border-radius:8px;background:var(--panel);touch-action:manipulation;cursor:pointer}
+nav button:first-child{border-radius:8px 0 0 8px}nav button:last-child{border-radius:0 8px 8px 0;margin-left:-1.5px}
+button[aria-pressed=true]{background:var(--ink);color:var(--panel)}
+button.next{border-color:var(--go);box-shadow:0 0 0 3px var(--go)}
+:focus-visible{outline:3px solid var(--go);outline-offset:3px}
+label{display:flex;align-items:center;gap:8px}
+#speed{width:130px;height:44px;accent-color:var(--ink)}
+#coach{display:grid;gap:12px}
+#lessons{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+#lessons button{padding:4px 8px}
+#row{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:center}
+#msg{margin:0;font-size:21px;min-height:1.3em}
+#strip{display:grid;grid-template-columns:auto repeat(8,1fr);gap:4px;align-items:center;font-size:14px;color:var(--soft);text-align:center}
+#strip span{text-align:left;padding-right:8px;color:var(--ink)}
+#strip b{height:22px;border-radius:4px;background:var(--panel)}
+#strip b.x{background:var(--c);box-shadow:inset 0 0 0 1.5px var(--ink)}
+#strip .on{outline:3px solid var(--ink)}
+#pads{flex:1;min-height:200px;display:grid;grid-template:repeat(2,1fr)/repeat(4,1fr);gap:14px}
+.pad{position:relative;overflow:hidden;padding:0;border:0;border-radius:14px;background:var(--rubber);color:#fff;touch-action:none;
+  box-shadow:inset 0 0 0 4px var(--c),0 4px 0 #8f897e}
+.pad i{position:absolute;inset:0;border-radius:14px;background:var(--c);transform:scale(0)}
+.pad.lit i{transform:none;animation:grow .2s}
+@keyframes grow{from{transform:scale(0)}}
+.pad span{position:absolute;left:14px;bottom:14px;padding:5px 10px;border-radius:7px;background:var(--rubber);font-size:20px}
+.pad kbd{position:absolute;right:14px;top:14px;padding:3px 9px;border-radius:7px;background:var(--rubber);font:inherit;font-size:15px}
+.pad em{position:absolute;left:14px;top:14px;padding:3px 9px;border-radius:7px;background:#fff;color:var(--ink);font-style:normal}
+.pad em:empty{display:none}
+@media(max-width:760px){#lessons{grid-template-columns:repeat(3,1fr)}#row{grid-template-columns:1fr;gap:10px}#pads{gap:10px}
+  button,select{padding:0 11px}#msg{font-size:18px}.pad span{font-size:15px;left:8px;bottom:8px;max-width:calc(100% - 16px);padding:4px 6px;text-align:left}.pad kbd{display:none}.pad em{left:8px;top:8px}}
+@media(prefers-reduced-motion:reduce){.pad.lit i{animation:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>MIDI Pads</h1>
+  <nav><button id="learn" aria-pressed="true">Learn</button><button id="free" aria-pressed="false">Free play</button></nav>
+  <button id="connect">Connect MIDI</button>
+  <label id="sound" hidden>Sound <select id="port"></select></label>
+</header>
+<section id="coach" aria-label="Lesson">
+  <div id="lessons"></div>
+  <div id="row">
+    <div id="stages">
+      <button>1. Watch</button><button>2. Step by step</button><button>3. Play along</button>
+      <label>Speed <input id="speed" type="range" min="50" max="120" step="5" value="70"><output id="bpm">70</output></label>
+    </div>
+    <div id="strip" role="img"></div>
+  </div>
+</section>
+<p id="msg" role="status"></p>
+<main id="pads"></main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+
+// note = General MIDI drum map. voices = [kind, from Hz, to Hz, seconds, level, delay]
+const PADS = [
+  {name:'Low tom',    key:'q', note:45, color:'#2fa79b', voices:[['sine',150,80,.4,.8]]},
+  {name:'High tom',   key:'w', note:50, color:'#8ccf5f', voices:[['sine',260,150,.3,.7]]},
+  {name:'Clap',       key:'e', note:39, color:'#e36aa6', voices:[['noise',1200,0,.03,.5],['noise',1200,0,.03,.5,.012],['noise',1200,0,.16,.6,.024]]},
+  {name:'Crash',      key:'r', note:49, color:'#a68be8', voices:[['noise',4000,0,1.3,.4]]},
+  {name:'Kick',       key:'a', note:36, color:'#ee5237', voices:[['sine',170,48,.38,1],['triangle',900,200,.02,.4]]},
+  {name:'Snare',      key:'s', note:38, color:'#f5922f', voices:[['triangle',220,150,.13,.6],['noise',1800,0,.18,.5]]},
+  {name:'Closed hat', key:'d', note:42, color:'#f4c838', voices:[['noise',7500,0,.06,.4]]},
+  {name:'Open hat',   key:'f', note:46, color:'#f4efe2', voices:[['noise',7500,0,.4,.35]]},
+];
+const CLAP = 2, KICK = 4, SNARE = 5, HAT = 6, OPEN = 7;
+
+// one bar, eight steps: 1 & 2 & 3 & 4 &
+const LESSONS = [
+  {name:'Steady kick',       beat:[[KICK,'x.x.x.x.']]},
+  {name:'Kick, snare',       beat:[[KICK,'x...x...'],[SNARE,'..x...x.']]},
+  {name:'Stomp, stomp, clap',beat:[[KICK,'xx..xx..'],[CLAP,'..x...x.']]},
+  {name:'Two hands',         beat:[[HAT,'x.x.x.x.'],[KICK,'x...x...'],[SNARE,'..x...x.']]},
+  {name:'Rock beat',         beat:[[HAT,'xxxxxxxx'],[KICK,'x...x...'],[SNARE,'..x...x.']]},
+  {name:'House beat',        beat:[[OPEN,'.x.x.x.x'],[CLAP,'..x...x.'],[KICK,'x.x.x.x.']]},
+];
+const PASS = 80;
+
+/* ---------- sound and MIDI ---------- */
+const ctx = new AudioContext({latencyHint:'interactive'});
+const master = new GainNode(ctx, {gain:.4}); // low enough that four pads at once do not distort
+master.connect(ctx.destination);
+const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+noise.getChannelData(0).forEach((_, i, d) => d[i] = Math.random() * 2 - 1);
+// touch only counts as a user gesture on release, so resume on both
+for (const ev of ['pointerdown', 'pointerup', 'keydown']) addEventListener(ev, () => ctx.resume(), true);
+
+let port; // selected MIDI output, undefined = built-in sounds
+
+// audio clock <-> performance clock, including the speaker delay
+const clock = () => { const o = ctx.getOutputTimestamp(); return o.performanceTime ? o : {contextTime:ctx.currentTime, performanceTime:performance.now()}; };
+const toPerf = t => { const o = clock(); return o.performanceTime + (t - o.contextTime) * 1000; };
+const toCtx = ms => { const o = clock(); return o.contextTime + (ms - o.performanceTime) / 1000; };
+
+function voice([kind, from, to, secs, level, delay = 0], t) {
+  t += delay;
+  const gain = new GainNode(ctx);
+  gain.gain.setValueAtTime(level, t);
+  gain.gain.exponentialRampToValueAtTime(.001, t + secs);
+  gain.connect(master);
+  let src;
+  if (kind === 'noise') {
+    src = new AudioBufferSourceNode(ctx, {buffer:noise, loop:true});
+    src.connect(new BiquadFilterNode(ctx, {type:'highpass', frequency:from})).connect(gain);
+  } else {
+    src = new OscillatorNode(ctx, {type:kind});
+    src.frequency.setValueAtTime(from, t);
+    src.frequency.exponentialRampToValueAtTime(to, t + secs);
+    src.connect(gain);
+  }
+  src.start(t);
+  src.stop(t + secs);
+}
+function play(i, t) { // no t = right now
+  if (port) {
+    // shortcut: fixed loudness and 0.1 s note length, track press/release if you want held notes
+    const ms = t ? toPerf(t) : performance.now();
+    port.send([0x99, PADS[i].note, 100], ms);
+    port.send([0x89, PADS[i].note, 0], ms + 100);
+  } else PADS[i].voices.forEach(v => voice(v, t ?? ctx.currentTime));
+}
+const click = (t, strong) => voice(['square', strong ? 1600 : 1100, 1000, .03, .18], t);
+
+$('connect').hidden = self !== top; // browsers refuse MIDI to embedded pages, such as the claude.ai copy
+$('connect').onclick = async () => {
+  try {
+    const midi = await navigator.requestMIDIAccess();
+    const list = () => {
+      const outs = [...midi.outputs.values()].filter(o => o.state === 'connected');
+      if (!outs.includes(port)) port = undefined;
+      $('port').replaceChildren(new Option('Built-in sounds', ''), ...outs.map(o => new Option(o.name, o.id)));
+      $('port').value = port?.id ?? '';
+    };
+    $('port').onchange = () => port = midi.outputs.get($('port').value);
+    midi.onstatechange = list;
+    list();
+    $('connect').hidden = true;
+    $('sound').hidden = false;
+    say(midi.outputs.size ? 'MIDI is on. Choose where the pads play in the Sound menu.' : 'No MIDI device or app found yet. Plug one in and it appears in the Sound menu.');
+  } catch {
+    say('MIDI is blocked here. Open the file in Edge or Chrome and allow MIDI. The built-in sounds still work.');
+  }
+};
+
+/* ---------- pads ---------- */
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const FILL = calm ? [{transform:'none', opacity:0}, {transform:'none', opacity:1}] : [{transform:'scale(0)'}, {transform:'scale(1)'}];
+$('pads').innerHTML = PADS.map(p => '<button class="pad" style="--c:' + p.color + '"><i></i><span>' + p.name + '</span><kbd>' + p.key.toUpperCase() + '</kbd><em></em></button>').join('');
+const pads = [...$('pads').children];
+const say = text => $('msg').textContent = text;
+const flash = i => pads[i].animate([{background:PADS[i].color, transform:calm ? 'none' : 'scale(.97)'}, {}], 260);
+const tag = (i, text) => pads[i].querySelector('em').textContent = text;
+
+let onHit = null; // what the current exercise does with a hit
+function hit(i, ms) {
+  play(i);
+  flash(i);
+  onHit?.(i, ms);
+}
+pads.forEach((pad, i) => {
+  pad.onpointerdown = e => hit(i, e.timeStamp);
+  pad.onclick = e => { if (e.detail === 0) hit(i, e.timeStamp); }; // Enter or Space on a focused pad
+});
+addEventListener('keydown', e => {
+  const i = PADS.findIndex(p => p.key === e.key.toLowerCase());
+  if (i >= 0 && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.closest('select')) hit(i, e.timeStamp);
+});
+addEventListener('contextmenu', e => e.preventDefault()); // long press
+
+/* ---------- lessons ---------- */
+let lesson = 0, steps = [], running = null, timers = [], best = [];
+try { best = JSON.parse(localStorage.getItem('midi-pads-best')) ?? []; } catch {}
+const stages = [...$('stages').querySelectorAll('button')], labels = stages.map(b => b.textContent);
+
+const toSteps = beat => Array.from({length:8}, (_, s) => beat.filter(([, x]) => x[s] === 'x').map(([i]) => i));
+const at = (t, fn) => timers.push(setTimeout(fn, toPerf(t) - performance.now()));
+const cursor = s => { for (const c of $('strip').children) c.classList.toggle('on', c.dataset.s === String(s)); };
+const suggest = el => { document.querySelector('.next')?.classList.remove('next'); el?.classList.add('next'); };
+
+function stop() {
+  timers.forEach(clearTimeout);
+  timers = [];
+  onHit = running = null;
+  cursor(-1);
+  pads.forEach((p, i) => { p.classList.remove('lit'); tag(i, ''); p.getAnimations({subtree:true}).forEach(a => a.cancel()); });
+  stages.forEach((b, k) => { b.textContent = labels[k]; b.setAttribute('aria-pressed', false); });
+}
+function finish(text, next) { stop(); say(text); suggest(next); }
+
+function drawLessons() {
+  $('lessons').innerHTML = LESSONS.map((l, n) => '<button aria-pressed="' + (n === lesson) + '">' + l.name + (best[n] ? ' ' + (best[n] >= PASS ? '✓ ' : '') + best[n] + '%' : '') + '</button>').join('');
+  [...$('lessons').children].forEach((b, n) => b.onclick = () => open(n));
+}
+function open(n) {
+  stop();
+  lesson = n;
+  const {name, beat} = LESSONS[n];
+  steps = toSteps(beat);
+  drawLessons();
+  $('strip').ariaLabel = name + ': ' + beat.map(([i, x]) => PADS[i].name + ' on ' + [...'1&2&3&4&'].filter((_, s) => x[s] === 'x').join(' ')).join(', ');
+  $('strip').innerHTML = '<span></span>' + [...'1&2&3&4&'].map((c, s) => '<div data-s="' + s + '">' + c.replace('&', '&amp;') + '</div>').join('') +
+    beat.map(([i, x]) => '<span>' + PADS[i].name + '</span>' + [...x].map((c, s) => '<b data-s="' + s + '"' + (c === 'x' ? ' class="x" style="--c:' + PADS[i].color + '"' : '') + '></b>').join('')).join('');
+  say('Tap Watch to see and hear the beat.');
+  suggest(stages[0]);
+}
+
+function watch() {
+  const step = 30 / $('speed').value, t0 = ctx.currentTime + .4;
+  say('Watch the pads and listen.');
+  for (let n = 0; n < 16; n++) {
+    const s = n % 8, t = t0 + n * step;
+    at(t - .05, () => { steps[s].forEach(i => play(i, t)); if (s % 2 === 0) click(t, s === 0); });
+    at(t, () => { cursor(s); steps[s].forEach(flash); });
+  }
+  at(t0 + 16 * step, () => finish('Your turn. Tap Step by step: it waits for you.', stages[1]));
+}
+
+function stepByStep() {
+  const bar = steps.flatMap((p, s) => p.length ? [s] : []), order = [...bar, ...bar];
+  let n = 0, need;
+  const show = () => {
+    cursor(order[n]);
+    need = new Set(steps[order[n]]);
+    timers.push(setTimeout(() => need.forEach(i => pads[i].classList.add('lit')), 120)); // short gap so a repeated pad visibly relights
+  };
+  say('Hit the lit pad. Two lit pads: hit both. No rush.');
+  show();
+  onHit = i => {
+    if (!need.delete(i)) return say('That was ' + PADS[i].name + '. Look for the lit pad.');
+    pads[i].classList.remove('lit');
+    if (need.size) return;
+    if (++n === order.length) finish('You know the order. Now tap Play along.', stages[2]);
+    else show();
+  };
+}
+
+const match = (notes, i, t, win) => notes.filter(n => n.i === i && n.off === undefined && Math.abs(n.t - t) <= win).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+function score(notes, extra) {
+  const hits = notes.filter(n => n.off !== undefined);
+  return {hits:hits.length, pct:Math.round(100 * hits.length / (notes.length + extra)), avg:hits.reduce((sum, n) => sum + n.off, 0) / (hits.length || 1)};
+}
+
+function playAlong() {
+  const step = 30 / $('speed').value, t0 = ctx.currentTime + .4 + 8 * step, win = Math.min(.13, step * .45);
+  const notes = [], last = {};
+  let extra = 0;
+  say('Get ready…');
+  for (let n = -4; n < 16; n++) {
+    const t = t0 + n * 2 * step;
+    at(t - .05, () => click(t, n % 4 === 0));
+    if (n < 0) at(t, () => say('Count in: ' + (n + 5)));
+  }
+  at(t0 - step, () => say('Hit each pad when its colour fills it.'));
+  for (let n = 0; n < 32; n++) {
+    const s = n % 8, t = t0 + n * step;
+    at(t, () => cursor(s));
+    for (const i of steps[s]) {
+      const lead = Math.min(2 * step, t - (last[i] ?? 0)) * 1000;
+      last[i] = t;
+      const fill = pads[i].firstChild.animate(FILL, lead);
+      fill.startTime = toPerf(t) - lead;
+      notes.push({i, t, fill});
+    }
+  }
+  onHit = (i, ms) => {
+    const t = toCtx(ms), n = match(notes, i, t, win);
+    if (n) {
+      n.off = t - n.t;
+      n.fill.cancel();
+      tag(i, Math.abs(n.off) < .06 ? 'Good' : n.off < 0 ? 'Early' : 'Late');
+    } else if (t > t0 - win) {
+      extra++;
+      tag(i, 'Extra');
+    }
+  };
+  at(t0 + 32 * step, () => {
+    const {hits, pct, avg} = score(notes, extra), passed = pct >= PASS;
+    best[lesson] = Math.max(best[lesson] ?? 0, pct);
+    try { localStorage.setItem('midi-pads-best', JSON.stringify(best)); } catch {}
+    drawLessons();
+    finish(pct + '%: ' + hits + ' of ' + notes.length + ' hits in time' + (extra ? ', ' + extra + ' extra' : '') + '.' +
+      (Math.abs(avg) < .04 ? '' : avg < 0 ? ' You are a little early.' : ' You are a little late.') +
+      (!passed ? ' ' + PASS + '% passes. Try a slower speed.' : LESSONS[lesson + 1] ? ' Passed! Try the next beat.' : ' Passed! That was the last beat.'),
+      passed ? $('lessons').children[lesson + 1] : stages[2]);
+  });
+}
+
+stages.forEach((b, k) => b.onclick = async () => {
+  const same = running === k;
+  stop();
+  if (same) return say('Stopped.');
+  running = k;
+  await ctx.resume();
+  if (running !== k) return; // stopped or switched while the audio was waking up
+  suggest();
+  b.style.minWidth = b.offsetWidth + 'px'; // keep the row still when the label shrinks
+  b.textContent = 'Stop';
+  b.setAttribute('aria-pressed', true);
+  [watch, stepByStep, playAlong][k]();
+});
+$('speed').oninput = () => $('bpm').textContent = $('speed').value;
+
+function mode(learn) {
+  $('coach').hidden = !learn;
+  $('learn').setAttribute('aria-pressed', learn);
+  $('free').setAttribute('aria-pressed', !learn);
+  open(lesson);
+  if (!learn) say('Play anything. Use several fingers at once.');
+}
+$('learn').onclick = () => mode(true);
+$('free').onclick = () => mode(false);
+document.addEventListener('visibilitychange', () => { if (document.hidden && running !== null) finish('Paused because you left the page.'); });
+mode(true);
+
+// self-check: open index.html#test and look at the console
+if (location.hash === '#test') {
+  LESSONS.forEach(l => l.beat.forEach(([i, x]) => console.assert(PADS[i] && /^[x.]{8}$/.test(x), 'bad beat', l.name)));
+  const notes = [{i:4, t:1}, {i:4, t:1.2}, {i:5, t:1}];
+  console.assert(match(notes, 4, 1.12, .13) === notes[1], 'picks the nearest note');
+  notes[1].off = -.08;
+  console.assert(match(notes, 4, 1.12, .13) === notes[0], 'a note counts once');
+  console.assert(match(notes, 5, 1.2, .13) === undefined, 'too late is a miss');
+  console.assert(score(notes, 1).pct === 25, 'extra hits lower the score');
+  console.assert(score([{}], 0).pct === 0, 'no hits is 0%');
+  console.log('self-check done');
+}
+}
+</script>
+</body>
+</html>
